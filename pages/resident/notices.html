@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Notices &amp; Events — SocietyConnect</title>
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/dashboard.css" />
+    <link rel="stylesheet" href="/css/resident.css" />
+  </head>
+  <body data-role="resident">
+    <div class="app-shell">
+      <aside id="app-sidebar" class="sidebar"></aside>
+      <div class="main-wrapper">
+        <header id="app-topbar" class="topbar"></header>
+        <main class="page-content">
+          <div class="page-header-row">
+            <div>
+              <h1 class="page-title">Notices &amp; Community Events</h1>
+              <p class="page-subtitle">Official circulars, maintenance schedules, and upcoming society events.</p>
+            </div>
+          </div>
+          <div id="notices-list-container">
+            <div class="card"><div class="empty-state">Loading...</div></div>
+          </div>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="/js/common/notices-view.js"></script>
+  </body>
+</html>

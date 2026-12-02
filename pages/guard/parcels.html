@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gate Parcels — SocietyConnect</title>
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/dashboard.css" />
+    <link rel="stylesheet" href="/css/guard.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside id="app-sidebar" class="sidebar"></aside>
+      <div class="main-wrapper">
+        <header id="app-topbar" class="topbar"></header>
+        <main class="page-content">
+          <div class="page-header-row">
+            <div>
+              <h1 class="page-title">Gate Parcel Management</h1>
+              <p class="page-subtitle">Log incoming deliveries at the main gate and track resident pickups.</p>
+            </div>
+          </div>
+
+          <section class="bento-grid">
+            <div class="bento-col">
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Parcels at Gate &amp; History</h2>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Flat</th>
+                        <th>Courier &amp; Tracking</th>
+                        <th>Recipient</th>
+                        <th>Received At</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="guard-parcels-tbody">
+                      <tr><td colspan="6" class="empty-state">Loading...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="bento-col">
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Log Incoming Parcel</h2>
+                </div>
+                <div id="parcel-alert"></div>
+                <form id="guard-parcel-form">
+                  <div class="form-group">
+                    <label class="form-label" for="parcel-flat-id">Target Flat</label>
+                    <select id="parcel-flat-id" class="form-control" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="parcel-courier">Courier / Delivery Partner</label>
+                    <input id="parcel-courier" type="text" class="form-control" placeholder="e.g. Amazon, BlueDart, Swiggy" required />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="parcel-recipient">Recipient Name</label>
+                    <input id="parcel-recipient" type="text" class="form-control" placeholder="Name on package" required />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="parcel-tracking">Tracking ID (Optional)</label>
+                    <input id="parcel-tracking" type="text" class="form-control" placeholder="AWB / Order number" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="parcel-desc">Package Description</label>
+                    <input id="parcel-desc" type="text" class="form-control" placeholder="e.g. Medium box kept at gate desk" />
+                  </div>
+                  <button id="parcel-submit-btn" type="submit" class="btn btn-primary" style="width:100%;">
+                    Log Parcel Arrival
+                  </button>
+                </form>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="/js/guard/parcels.js"></script>
+  </body>
+</html>
