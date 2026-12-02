@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -65,7 +65,7 @@ async function initGuardDashboard() {
   }
 }
 
-async function initGuardEmergencyPage() {
+async function initGuardEmergencyPage(ctx) {
   async function loadEmergencies() {
     const { alerts } = await apiFetch('/api/emergency');
     const tbody = document.getElementById('guard-emergencies-tbody');
@@ -125,13 +125,11 @@ async function initGuardEmergencyPage() {
   }
 
   await loadEmergencies();
-  setInterval(loadEmergencies, 15000);
+  ctx.setInterval(loadEmergencies, 15000);
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('guard');
-  if (!user) return;
+mountRolePage('guard', async (_user, ctx) => {
   const page = document.body.getAttribute('data-page');
   if (page === 'guard-dashboard') await initGuardDashboard();
-  if (page === 'guard-emergency') await initGuardEmergencyPage();
+  if (page === 'guard-emergency') await initGuardEmergencyPage(ctx);
 });

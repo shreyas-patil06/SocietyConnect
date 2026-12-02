@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -62,9 +62,7 @@ async function loadParcels() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('guard');
-  if (!user) return;
+mountRolePage('guard', async () => {
   await Promise.all([loadFlats(), loadParcels()]);
 
   document.getElementById('guard-parcel-form')?.addEventListener('submit', async (e) => {

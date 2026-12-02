@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   bindModalDismiss,
@@ -179,9 +179,7 @@ async function initComplaintDetailsPage() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('staff');
-  if (!user) return;
+mountRolePage('staff', async () => {
   const page = document.body.getAttribute('data-page');
   if (page === 'staff-assigned') await initAssignedComplaintsPage();
   if (page === 'staff-details') await initComplaintDetailsPage();

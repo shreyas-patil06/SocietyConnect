@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage, updateShellUser } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -136,10 +136,7 @@ async function initProfilePage(user) {
       fd.append('avatar', fileInput.files[0]);
       const res = await apiFetch('/api/auth/avatar', { method: 'POST', body: fd });
       renderAvatarPreview(res.user);
-      const topAvatar = document.querySelector('.topbar .user-avatar');
-      if (topAvatar && res.avatar_url) {
-        topAvatar.innerHTML = `<img src="${escHtml(safeUrl(res.avatar_url))}" alt="${escHtml(res.user.full_name)}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;" />`;
-      }
+      updateShellUser(res.user);
       e.target.reset();
       showInlineAlert('avatar-alert', 'Profile photo saved to Supabase Storage.', 'success');
       showToast('Profile photo updated', 'success');
@@ -173,9 +170,8 @@ async function initProfilePage(user) {
           phone: document.getElementById('prof-phone').value.trim(),
         }),
       });
-      const topName = document.querySelector('.topbar .user-chip-name');
-      if (topName && res.user?.full_name) {
-        topName.textContent = res.user.full_name;
+      if (res.user) {
+        updateShellUser(res.user);
       }
       showInlineAlert('profile-alert', 'Profile details updated successfully.', 'success');
       showToast('Profile saved', 'success');
@@ -262,9 +258,7 @@ async function initEmergencyPage() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('resident');
-  if (!user) return;
+mountRolePage('resident', async (user) => {
   const page = document.body.getAttribute('data-page');
   if (page === 'resident-dashboard') await initResidentDashboard(user);
   if (page === 'resident-profile') await initProfilePage(user);

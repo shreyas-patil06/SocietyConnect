@@ -98,7 +98,165 @@ const ROLE_NAV = {
   },
 };
 
+let cachedUser = null;
+let shellRendered = false;
+let notifTimerId = null;
+let globalListenersBound = false;
+let loadingModulePath = null;
+let latestNavToken = 0;
+let activePageCleanups = [];
+let activePageIntervals = [];
+const pageRegistry = new Map();
+
+function normalizePath(href) {
+  try {
+    return new URL(href, window.location.origin).pathname;
+  } catch {
+    return '';
+  }
+}
+
+function detectCurrentScriptPath() {
+  if (loadingModulePath) return loadingModulePath;
+  const scripts = Array.from(document.querySelectorAll('script[type="module"][src*="/js/"]'));
+  const last = scripts[scripts.length - 1];
+  return last ? normalizePath(last.getAttribute('src')) : '';
+}
+
+function registerPageInterval(fn, ms) {
+  const id = window.setInterval(fn, ms);
+  activePageIntervals.push(id);
+  return id;
+}
+
+function registerPageCleanup(fn) {
+  if (typeof fn === 'function') {
+    activePageCleanups.push(fn);
+  }
+}
+
+function cleanupActivePage() {
+  while (activePageIntervals.length > 0) {
+    window.clearInterval(activePageIntervals.pop());
+  }
+  while (activePageCleanups.length > 0) {
+    const fn = activePageCleanups.pop();
+    try {
+      fn();
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+  document.querySelectorAll('[data-page-modal="true"]').forEach((el) => el.remove());
+}
+
+function markExistingModals() {
+  document.querySelectorAll('body > .modal-backdrop').forEach((el) => {
+    el.setAttribute('data-page-modal', 'true');
+  });
+}
+
+function updateActiveSidebarNav(pathname) {
+  const sidebarEl = document.getElementById('app-sidebar');
+  if (!sidebarEl) return;
+  sidebarEl.querySelectorAll('a.nav-item').forEach((a) => {
+    const linkPath = normalizePath(a.getAttribute('href'));
+    a.classList.toggle('active', linkPath === pathname);
+  });
+  sidebarEl.classList.remove('open');
+}
+
+function ensureStylesheets(doc) {
+  const existing = new Set(
+    Array.from(document.head.querySelectorAll('link[rel="stylesheet"][href]')).map((el) =>
+      normalizePath(el.getAttribute('href'))
+    )
+  );
+  const promises = [];
+  doc.head.querySelectorAll('link[rel="stylesheet"][href]').forEach((link) => {
+    const href = link.getAttribute('href');
+    const path = normalizePath(href);
+    if (!path || existing.has(path)) return;
+    existing.add(path);
+    const clone = document.createElement('link');
+    clone.rel = 'stylesheet';
+    clone.href = href;
+    promises.push(
+      new Promise((resolve) => {
+        const done = () => resolve();
+        clone.addEventListener('load', done, { once: true });
+        clone.addEventListener('error', done, { once: true });
+        window.setTimeout(done, 1500);
+      })
+    );
+    document.head.appendChild(clone);
+  });
+  return Promise.all(promises);
+}
+
+function ensureClassicScripts(doc) {
+  const existing = new Set(
+    Array.from(document.querySelectorAll('script[src]:not([type="module"])')).map((el) =>
+      normalizePath(el.getAttribute('src'))
+    )
+  );
+  const promises = [];
+  doc.querySelectorAll('script[src]:not([type="module"])').forEach((scriptEl) => {
+    const src = scriptEl.getAttribute('src');
+    const path = normalizePath(src);
+    if (!path || existing.has(path)) return;
+    existing.add(path);
+    const el = document.createElement('script');
+    el.src = src;
+    el.async = false;
+    promises.push(
+      new Promise((resolve) => {
+        const done = () => resolve();
+        el.addEventListener('load', done, { once: true });
+        el.addEventListener('error', done, { once: true });
+        window.setTimeout(done, 2500);
+      })
+    );
+    document.head.appendChild(el);
+  });
+  return Promise.all(promises);
+}
+
+export function updateShellUser(updatedUser) {
+  if (!updatedUser) return;
+  cachedUser = { ...(cachedUser || {}), ...updatedUser };
+
+  const topName = document.querySelector('.topbar .user-chip-name');
+  if (topName && cachedUser.full_name) {
+    topName.textContent = cachedUser.full_name;
+  }
+
+  const topRole = document.querySelector('.topbar .user-chip-role');
+  if (topRole && cachedUser.role) {
+    topRole.textContent = `${cachedUser.role}${cachedUser.flat_label ? ` • ${cachedUser.flat_label}` : ''}`;
+  }
+
+  const topAvatar = document.querySelector('.topbar .user-avatar');
+  if (topAvatar) {
+    const avatarSrc = safeUrl(cachedUser.avatar_url);
+    if (avatarSrc) {
+      topAvatar.innerHTML = `<img src="${escHtml(avatarSrc)}" alt="${escHtml(cachedUser.full_name || 'User')}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;" />`;
+    } else {
+      const initials = (cachedUser.full_name || 'U')
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase() || '')
+        .join('');
+      topAvatar.textContent = initials;
+    }
+  }
+}
+
 function renderShell(user) {
+  if (shellRendered) return;
+  shellRendered = true;
+  markExistingModals();
+
   const navConfig = ROLE_NAV[user.role];
   const currentPath = window.location.pathname;
 
@@ -211,6 +369,9 @@ function renderShell(user) {
     `;
   }
 
+  if (globalListenersBound) return;
+  globalListenersBound = true;
+
   // Bind mobile drawer
   const toggleBtn = document.getElementById('mobile-menu-toggle');
   if (toggleBtn && sidebarEl) {
@@ -263,6 +424,11 @@ function renderShell(user) {
 
   // Bind logout buttons
   async function doLogout() {
+    if (notifTimerId) {
+      window.clearInterval(notifTimerId);
+      notifTimerId = null;
+    }
+    cleanupActivePage();
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -272,26 +438,266 @@ function renderShell(user) {
   }
   document.getElementById('sidebar-logout-btn')?.addEventListener('click', doLogout);
   document.getElementById('topbar-logout-btn')?.addEventListener('click', doLogout);
+
+  // Intercept intra-role links so #app-sidebar and #app-topbar stay persistently mounted
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const link = e.target.closest('a[href]');
+    if (!link) return;
+    if (link.hasAttribute('download')) return;
+    const targetAttr = (link.getAttribute('target') || '').trim().toLowerCase();
+    if (targetAttr && targetAttr !== '_self') return;
+
+    const rawHref = link.getAttribute('href');
+    if (
+      !rawHref ||
+      rawHref.startsWith('#') ||
+      rawHref.startsWith('mailto:') ||
+      rawHref.startsWith('tel:') ||
+      rawHref.startsWith('javascript:')
+    ) {
+      return;
+    }
+
+    let url;
+    try {
+      url = new URL(link.href, window.location.origin);
+    } catch {
+      return;
+    }
+    if (url.origin !== window.location.origin) return;
+    if (!cachedUser?.role) return;
+
+    const rolePrefix = `/pages/${cachedUser.role}/`;
+    if (!url.pathname.startsWith(rolePrefix) || !url.pathname.endsWith('.html')) return;
+
+    e.preventDefault();
+    if (url.pathname === window.location.pathname && url.search === window.location.search) {
+      document.getElementById('app-sidebar')?.classList.remove('open');
+      return;
+    }
+    navigateWithinShell(url.pathname + url.search + url.hash, { pushHistory: true });
+  });
+
+  window.addEventListener('popstate', () => {
+    if (!cachedUser?.role) return;
+    const rolePrefix = `/pages/${cachedUser.role}/`;
+    if (window.location.pathname.startsWith(rolePrefix)) {
+      navigateWithinShell(
+        window.location.pathname + window.location.search + window.location.hash,
+        { pushHistory: false }
+      );
+    } else {
+      window.location.reload();
+    }
+  });
 }
 
-export async function initRolePage(expectedRole) {
-  try {
-    const { user } = await apiFetch('/api/auth/me');
-    if (!user) {
+async function ensureAuthenticatedUser(expectedRole) {
+  if (!cachedUser) {
+    try {
+      const { user } = await apiFetch('/api/auth/me');
+      if (!user) {
+        window.location.href = '/login.html';
+        return null;
+      }
+      cachedUser = user;
+    } catch {
       window.location.href = '/login.html';
       return null;
     }
-    if (expectedRole && user.role !== expectedRole) {
-      showToast(`Redirecting to your ${user.role} dashboard`, 'info');
-      window.location.href = `/pages/${user.role}/dashboard.html`;
-      return null;
-    }
-    renderShell(user);
-    refreshHeaderNotifications();
-    setInterval(refreshHeaderNotifications, 20000);
-    return user;
-  } catch {
-    window.location.href = '/login.html';
+  }
+  if (expectedRole && cachedUser.role !== expectedRole) {
+    showToast(`Redirecting to your ${cachedUser.role} dashboard`, 'info');
+    window.location.href = `/pages/${cachedUser.role}/dashboard.html`;
     return null;
   }
+  return cachedUser;
 }
+
+async function invokePageEntry(entry) {
+  if (!entry || typeof entry.onMount !== 'function') return;
+  const expectedRole =
+    typeof entry.expectedRoleOrFn === 'function'
+      ? entry.expectedRoleOrFn(document.body)
+      : entry.expectedRoleOrFn;
+  const user = await ensureAuthenticatedUser(expectedRole);
+  if (!user) return;
+  await entry.onMount(user, {
+    setInterval: registerPageInterval,
+    onCleanup: registerPageCleanup,
+  });
+}
+
+async function navigateWithinShell(targetHref, { pushHistory = true } = {}) {
+  const navToken = ++latestNavToken;
+  const sidebarEl = document.getElementById('app-sidebar');
+  const savedScrollTop = sidebarEl ? sidebarEl.scrollTop : 0;
+
+  document.getElementById('notif-dropdown')?.classList.remove('open');
+
+  let res;
+  try {
+    res = await fetch(targetHref, {
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'SocietyConnect-SPA' },
+    });
+  } catch {
+    window.location.href = targetHref;
+    return;
+  }
+
+  if (navToken !== latestNavToken) return;
+
+  if (!res.ok) {
+    window.location.href = targetHref;
+    return;
+  }
+
+  const finalUrl = new URL(res.url || targetHref, window.location.origin);
+  if (!finalUrl.pathname.startsWith(`/pages/${cachedUser.role}/`)) {
+    window.location.href = res.url || targetHref;
+    return;
+  }
+
+  const html = await res.text();
+  if (navToken !== latestNavToken) return;
+
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const nextMain =
+    doc.querySelector('.app-shell main.page-content') || doc.querySelector('main.page-content');
+  const nextModuleEl = doc.querySelector('script[type="module"][src*="/js/"]');
+  if (!nextMain || !nextModuleEl) {
+    window.location.href = targetHref;
+    return;
+  }
+
+  await Promise.all([ensureStylesheets(doc), ensureClassicScripts(doc)]);
+  if (navToken !== latestNavToken) return;
+
+  cleanupActivePage();
+
+  if (doc.title) {
+    document.title = doc.title;
+  }
+
+  const nextDataPage = doc.body.getAttribute('data-page');
+  if (nextDataPage !== null) {
+    document.body.setAttribute('data-page', nextDataPage);
+  } else {
+    document.body.removeAttribute('data-page');
+  }
+
+  const nextDataRole = doc.body.getAttribute('data-role');
+  if (nextDataRole !== null) {
+    document.body.setAttribute('data-role', nextDataRole);
+  } else {
+    document.body.removeAttribute('data-role');
+  }
+
+  const currMain =
+    document.querySelector('.app-shell main.page-content') || document.querySelector('main.page-content');
+  if (!currMain) {
+    window.location.href = targetHref;
+    return;
+  }
+
+  const importedNodes = Array.from(nextMain.childNodes).map((node) =>
+    document.importNode(node, true)
+  );
+  currMain.replaceChildren(...importedNodes);
+
+  doc.querySelectorAll('body > .modal-backdrop').forEach((modalEl) => {
+    const clone = document.importNode(modalEl, true);
+    clone.setAttribute('data-page-modal', 'true');
+    document.body.appendChild(clone);
+  });
+
+  const searchInput = document.getElementById('global-table-search');
+  if (searchInput) searchInput.value = '';
+
+  const pushTarget = finalUrl.pathname + finalUrl.search + finalUrl.hash;
+  if (pushHistory) {
+    window.history.pushState({ spa: true }, '', pushTarget);
+  }
+
+  updateActiveSidebarNav(finalUrl.pathname);
+  window.scrollTo(0, 0);
+  if (sidebarEl) sidebarEl.scrollTop = savedScrollTop;
+
+  const modulePath = normalizePath(nextModuleEl.getAttribute('src'));
+  if (!modulePath) {
+    window.location.href = targetHref;
+    return;
+  }
+
+  if (!pageRegistry.has(modulePath)) {
+    loadingModulePath = modulePath;
+    try {
+      await import(modulePath);
+    } finally {
+      loadingModulePath = null;
+    }
+  }
+
+  if (navToken !== latestNavToken) return;
+
+  const entry = pageRegistry.get(modulePath);
+  if (entry) {
+    await invokePageEntry(entry);
+  } else {
+    window.location.href = targetHref;
+  }
+
+  if (sidebarEl) sidebarEl.scrollTop = savedScrollTop;
+}
+
+export function mountRolePage(expectedRoleOrFn, onMount) {
+  const modulePath = detectCurrentScriptPath();
+  const entry = { expectedRoleOrFn, onMount };
+  if (modulePath) {
+    pageRegistry.set(modulePath, entry);
+  }
+
+  // If imported dynamically via navigateWithinShell, caller invokes entry cleanly
+  if (loadingModulePath) {
+    return;
+  }
+
+  const start = async () => {
+    const expectedRole =
+      typeof expectedRoleOrFn === 'function' ? expectedRoleOrFn(document.body) : expectedRoleOrFn;
+    const user = await ensureAuthenticatedUser(expectedRole);
+    if (!user) return;
+    if (!shellRendered) {
+      renderShell(user);
+      refreshHeaderNotifications();
+      if (!notifTimerId) {
+        notifTimerId = window.setInterval(refreshHeaderNotifications, 20000);
+      }
+    }
+    await invokePageEntry(entry);
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+}
+
+export async function initRolePage(expectedRole) {
+  const user = await ensureAuthenticatedUser(expectedRole);
+  if (!user) return null;
+  if (!shellRendered) {
+    renderShell(user);
+    refreshHeaderNotifications();
+    if (!notifTimerId) {
+      notifTimerId = window.setInterval(refreshHeaderNotifications, 20000);
+    }
+  }
+  return user;
+}
+

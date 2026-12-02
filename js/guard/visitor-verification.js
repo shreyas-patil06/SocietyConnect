@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -97,12 +97,9 @@ async function loadWalkinQueue() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('guard');
-  if (!user) return;
-
+mountRolePage('guard', async (_user, ctx) => {
   await Promise.all([loadFlatsDropdown(), loadWalkinQueue()]);
-  setInterval(loadWalkinQueue, 10000);
+  ctx.setInterval(loadWalkinQueue, 10000);
 
   document.getElementById('walkin-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();

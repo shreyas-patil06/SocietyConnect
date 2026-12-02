@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -45,8 +45,6 @@ async function loadStaffDashboard() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('staff');
-  if (!user) return;
+mountRolePage('staff', async () => {
   await loadStaffDashboard();
 });

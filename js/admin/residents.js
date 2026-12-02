@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -187,9 +187,7 @@ async function initStaffManagementPage() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('admin');
-  if (!user) return;
+mountRolePage('admin', async () => {
   const page = document.body.getAttribute('data-page');
   if (page === 'admin-residents') await initResidentsAndFlatsPage();
   if (page === 'admin-staff') await initStaffManagementPage();

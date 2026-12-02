@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -150,9 +150,9 @@ async function startCamera() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('guard');
-  if (!user) return;
+mountRolePage('guard', async (_user, ctx) => {
+  lastScannedToken = '';
+  ctx.onCleanup(stopCamera);
 
   document.getElementById('start-camera-btn')?.addEventListener('click', () => {
     lastScannedToken = '';

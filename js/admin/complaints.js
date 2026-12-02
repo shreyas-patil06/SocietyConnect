@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   bindModalDismiss,
@@ -102,9 +102,7 @@ async function loadComplaints() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('admin');
-  if (!user) return;
+mountRolePage('admin', async () => {
 
   bindModalDismiss('assign-complaint-modal');
   document.getElementById('close-assign-modal')?.addEventListener('click', () => closeModal('assign-complaint-modal'));

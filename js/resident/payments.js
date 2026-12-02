@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   bindModalDismiss,
@@ -102,9 +102,7 @@ async function loadBillsAndReceipts() {
     : '<tr><td colspan="7" class="empty-state">No payment receipts uploaded yet.</td></tr>';
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('resident');
-  if (!user) return;
+mountRolePage('resident', async () => {
 
   bindModalDismiss('upload-receipt-modal');
   document.getElementById('close-receipt-modal')?.addEventListener('click', () => closeModal('upload-receipt-modal'));

@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   bindModalDismiss,
@@ -212,9 +212,7 @@ async function initPaymentsVerificationPage() {
   document.getElementById('ver-reject-btn')?.addEventListener('click', () => submitDecision('Rejected'));
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('admin');
-  if (!user) return;
+mountRolePage('admin', async () => {
   const page = document.body.getAttribute('data-page');
   if (page === 'admin-bills') await initBillsPage();
   if (page === 'admin-payments') await initPaymentsVerificationPage();

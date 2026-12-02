@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -30,13 +30,13 @@ async function loadNotices() {
     : '<div class="card"><div class="empty-state">No notices or events posted yet.</div></div>';
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const expectedRole = document.body.getAttribute('data-role') || null;
-  const user = await initRolePage(expectedRole);
-  if (!user) return;
-  try {
-    await loadNotices();
-  } catch (err) {
-    showToast(err.message, 'error');
+mountRolePage(
+  (body) => body.getAttribute('data-role') || null,
+  async () => {
+    try {
+      await loadNotices();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   }
-});
+);

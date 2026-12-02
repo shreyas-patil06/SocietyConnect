@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -108,9 +108,7 @@ async function initVisitorHistoryPage() {
   filterSelect?.addEventListener('change', render);
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('guard');
-  if (!user) return;
+mountRolePage('guard', async () => {
   const page = document.body.getAttribute('data-page');
   if (page === 'guard-entry') await initVisitorEntryPage();
   if (page === 'guard-history') await initVisitorHistoryPage();

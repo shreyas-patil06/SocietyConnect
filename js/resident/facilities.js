@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -82,9 +82,7 @@ async function loadFacilitiesAndBookings() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('resident');
-  if (!user) return;
+mountRolePage('resident', async () => {
 
   const dateInput = document.getElementById('book-date');
   if (dateInput) dateInput.min = new Date().toISOString().slice(0, 10);

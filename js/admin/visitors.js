@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -71,8 +71,6 @@ async function loadAdminVisitors() {
     : '<tr><td colspan="7" class="empty-state">No gate logs recorded yet.</td></tr>';
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('admin');
-  if (!user) return;
+mountRolePage('admin', async () => {
   await loadAdminVisitors();
 });

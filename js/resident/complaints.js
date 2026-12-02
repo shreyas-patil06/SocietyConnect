@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   escHtml,
@@ -37,9 +37,7 @@ async function loadComplaints() {
     : '<tr><td colspan="7" class="empty-state">You have not submitted any complaints yet.</td></tr>';
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('resident');
-  if (!user) return;
+mountRolePage('resident', async () => {
 
   bindFilePreview('comp-image', 'comp-image-preview');
   await loadComplaints();

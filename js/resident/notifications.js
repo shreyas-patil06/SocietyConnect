@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import { apiFetch, escHtml, formatDateTime, showToast, statusBadge } from '../common/helpers.js';
 import { markAllNotificationsRead } from '../common/notifications.js';
 
@@ -49,9 +49,7 @@ async function loadNotifications() {
   renderList(filter);
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('resident');
-  if (!user) return;
+mountRolePage('resident', async () => {
 
   await loadNotifications();
 

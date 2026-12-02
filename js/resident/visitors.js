@@ -1,4 +1,4 @@
-import { initRolePage } from '../auth/role-access.js';
+import { mountRolePage } from '../auth/role-access.js';
 import {
   apiFetch,
   bindModalDismiss,
@@ -151,9 +151,7 @@ async function respondWalkin(id, decision) {
   }
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  const user = await initRolePage('resident');
-  if (!user) return;
+mountRolePage('resident', async (user) => {
 
   bindModalDismiss('guest-qr-modal');
   document.getElementById('close-qr-modal-btn')?.addEventListener('click', () => closeModal('guest-qr-modal'));
