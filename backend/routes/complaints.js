@@ -8,6 +8,16 @@ import {
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
 import { saveUploadedFile, uploadMiddleware } from '../services/storageService.js';
 import { createNotification, notifyRole } from '../services/notificationService.js';
+import {
+  cacheAssignedComplaints,
+  enrichComplaintsList,
+  getCachedComplaint,
+  getSingleStaffComplaint,
+  getStaffAssignedComplaints,
+  mapStaffStatusToComplaintStatus,
+  syncAdminComplaintAssignments,
+  updateCachedComplaintOnStaffStatus,
+} from '../services/complaintAssignmentService.js';
 
 const router = express.Router();
 
@@ -16,36 +26,35 @@ const VALID_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
 const VALID_STATUSES = ['Pending', 'Assigned', 'In Progress', 'Resolved', 'Rejected'];
 
 async function enrichComplaints(complaints, client) {
-  const [flats, profiles, assignments] = await Promise.all([
-    selectRows('flats', {}, client),
-    selectRows('profiles', {}, client),
-    selectRows('complaint_assignments', { orderBy: 'assigned_at', ascending: false }, client),
-  ]);
+  return enrichComplaintsList(complaints, client);
+}
 
-  const flatMap = new Map(flats.map((f) => [f.id, f]));
-  const profileMap = new Map(profiles.map((p) => [p.id, p]));
-  const assignmentByComplaint = new Map();
-  for (const a of assignments) {
-    if (!assignmentByComplaint.has(a.complaint_id)) {
-      assignmentByComplaint.set(a.complaint_id, a);
+function overlayCachedProgressForResident(enriched) {
+  return enriched.map((c) => {
+    const cached = getCachedComplaint(c.id);
+    if (!cached) return c;
+    const cachedTs = Date.parse(cached.updated_at || 0) || 0;
+    const dbTs = Date.parse(c.updated_at || c.created_at || 0) || 0;
+    if (cachedTs > dbTs && c.status !== 'Rejected') {
+      return {
+        ...c,
+        status: cached.status || c.status,
+        staff_status: cached.staff_status || c.staff_status,
+        progress_notes: cached.progress_notes ?? c.progress_notes,
+        resolution_notes: cached.resolution_notes ?? c.resolution_notes,
+        assigned_staff_id: cached.assigned_staff_id || c.assigned_staff_id,
+        assigned_staff_name: cached.assigned_staff_name || c.assigned_staff_name,
+        assigned_at: cached.assigned_at || c.assigned_at,
+        updated_at: cached.updated_at,
+      };
     }
-  }
-
-  return complaints.map((c) => {
-    const flat = flatMap.get(c.flat_id);
-    const resident = profileMap.get(c.resident_id);
-    const assignment = assignmentByComplaint.get(c.id) || null;
-    const staff = assignment ? profileMap.get(assignment.staff_id) : null;
     return {
       ...c,
-      flat_label: flat ? `${flat.wing}-${flat.flat_number}` : '',
-      resident_name: resident?.full_name || '',
-      resident_phone: resident?.phone || '',
-      assignment,
-      assigned_staff_id: assignment?.staff_id || null,
-      assigned_staff_name: staff?.full_name || '',
-      staff_status: assignment?.staff_status || '',
-      progress_notes: assignment?.progress_notes || '',
+      assigned_staff_id: c.assigned_staff_id || cached.assigned_staff_id || null,
+      assigned_staff_name: c.assigned_staff_name || cached.assigned_staff_name || '',
+      staff_status: c.staff_status || cached.staff_status || '',
+      progress_notes: c.progress_notes || cached.progress_notes || '',
+      assigned_at: c.assigned_at || cached.assigned_at || null,
     };
   });
 }
@@ -54,9 +63,8 @@ async function enrichComplaints(complaints, client) {
 router.get('/', requireAuth, async (req, res) => {
   try {
     const sb = req.supabase;
-    let complaints = [];
     if (req.user.role === 'resident') {
-      complaints = await selectRows(
+      const complaints = await selectRows(
         'complaints',
         {
           filters: { resident_id: req.user.id },
@@ -65,26 +73,17 @@ router.get('/', requireAuth, async (req, res) => {
         },
         sb
       );
-    } else if (req.user.role === 'staff') {
-      const assignments = await selectRows(
-        'complaint_assignments',
-        { filters: { staff_id: req.user.id } },
-        sb
-      );
-      const ids = [...new Set(assignments.map((a) => a.complaint_id))];
-      if (ids.length > 0) {
-        complaints = await selectRows(
-          'complaints',
-          {
-            filters: { id: ids },
-            orderBy: 'updated_at',
-            ascending: false,
-          },
-          sb
-        );
-      }
-    } else if (req.user.role === 'admin') {
-      complaints = await selectRows(
+      const enriched = overlayCachedProgressForResident(await enrichComplaints(complaints, sb));
+      return res.json({ complaints: enriched });
+    }
+
+    if (req.user.role === 'staff') {
+      const enriched = await getStaffAssignedComplaints(req.user, sb);
+      return res.json({ complaints: enriched });
+    }
+
+    if (req.user.role === 'admin') {
+      const complaints = await selectRows(
         'complaints',
         {
           filters: req.user.society_id ? { society_id: req.user.society_id } : {},
@@ -93,12 +92,11 @@ router.get('/', requireAuth, async (req, res) => {
         },
         sb
       );
-    } else {
-      return res.status(403).json({ error: 'Access denied' });
+      const enriched = await syncAdminComplaintAssignments(complaints, sb);
+      return res.json({ complaints: enriched });
     }
 
-    const enriched = await enrichComplaints(complaints, sb);
-    res.json({ complaints: enriched });
+    return res.status(403).json({ error: 'Access denied' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -108,28 +106,32 @@ router.get('/', requireAuth, async (req, res) => {
 router.get('/:id', requireAuth, async (req, res) => {
   try {
     const sb = req.supabase;
+    if (req.user.role === 'staff') {
+      const result = await getSingleStaffComplaint(req.params.id, req.user, sb);
+      if (result.errorStatus) {
+        return res.status(result.errorStatus).json({ error: result.errorMessage });
+      }
+      return res.json({ complaint: result.complaint });
+    }
+
+    if (!['resident', 'admin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
     const complaint = await selectOne('complaints', { id: req.params.id }, sb);
     if (!complaint) return res.status(404).json({ error: 'Complaint not found' });
 
     if (req.user.role === 'resident' && complaint.resident_id !== req.user.id) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    if (req.user.role === 'staff') {
-      const assignment = await selectOne(
-        'complaint_assignments',
-        {
-          complaint_id: complaint.id,
-          staff_id: req.user.id,
-        },
-        sb
-      );
-      if (!assignment) return res.status(403).json({ error: 'Not assigned to you' });
-    } else if (!['resident', 'staff', 'admin'].includes(req.user.role)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
 
     const [enriched] = await enrichComplaints([complaint], sb);
-    res.json({ complaint: enriched });
+    if (req.user.role === 'admin') {
+      cacheAssignedComplaints([enriched]);
+    }
+    const finalComplaint =
+      req.user.role === 'resident' ? overlayCachedProgressForResident([enriched])[0] : enriched;
+    res.json({ complaint: finalComplaint });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -286,7 +288,8 @@ router.patch('/:id/assign', requireAuth, requireRole('admin'), async (req, res) 
     );
 
     const updated = await selectOne('complaints', { id: complaint.id }, sb);
-    const [enriched] = await enrichComplaints([updated], sb);
+    const [enriched] = await enrichComplaints([updated || complaint], sb);
+    cacheAssignedComplaints([enriched]);
     res.json({ complaint: enriched });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -297,9 +300,6 @@ router.patch('/:id/assign', requireAuth, requireRole('admin'), async (req, res) 
 router.patch('/:id/status', requireAuth, requireRole('staff', 'admin'), async (req, res) => {
   try {
     const sb = req.supabase;
-    const complaint = await selectOne('complaints', { id: req.params.id }, sb);
-    if (!complaint) return res.status(404).json({ error: 'Complaint not found' });
-
     const { status, priority, progress_notes, resolution_notes } = req.body || {};
     const now = new Date().toISOString();
 
@@ -307,97 +307,130 @@ router.patch('/:id/status', requireAuth, requireRole('staff', 'admin'), async (r
       const assignment = await selectOne(
         'complaint_assignments',
         {
-          complaint_id: complaint.id,
+          complaint_id: req.params.id,
           staff_id: req.user.id,
         },
         sb
       );
       if (!assignment) {
+        const anyComplaint = await selectOne('complaints', { id: req.params.id }, sb).catch(() => null);
+        if (!anyComplaint) {
+          return res.status(404).json({ error: 'Complaint not found' });
+        }
         return res.status(403).json({ error: 'You are not assigned to this complaint' });
       }
       if (!['Accepted', 'In Progress', 'Resolved'].includes(status)) {
         return res.status(400).json({ error: 'Staff can set status to Accepted, In Progress, or Resolved' });
       }
 
-      const mappedComplaintStatus = status === 'Accepted' ? 'In Progress' : status;
+      const mappedComplaintStatus = mapStaffStatusToComplaintStatus(status, 'In Progress');
+      const nextNotes =
+        progress_notes !== undefined ? String(progress_notes).trim() : assignment.progress_notes;
+
       await updateRows(
         'complaint_assignments',
         { id: assignment.id },
         {
           staff_status: status,
-          progress_notes:
-            progress_notes !== undefined ? String(progress_notes).trim() : assignment.progress_notes,
+          progress_notes: nextNotes,
           updated_at: now,
         },
         sb
       );
 
-      await updateRows(
+      const dbComplaint = await selectOne('complaints', { id: req.params.id }, sb).catch(() => null);
+      const cached = getCachedComplaint(req.params.id);
+      const nextResolutionNotes =
+        resolution_notes !== undefined
+          ? String(resolution_notes).trim()
+          : progress_notes !== undefined
+          ? String(progress_notes).trim()
+          : dbComplaint?.resolution_notes ?? cached?.resolution_notes ?? '';
+
+      const updatedDbRows = await updateRows(
         'complaints',
-        { id: complaint.id },
+        { id: req.params.id },
         {
           status: mappedComplaintStatus,
-          resolution_notes:
-            resolution_notes !== undefined
-              ? String(resolution_notes).trim()
-              : progress_notes !== undefined
-              ? String(progress_notes).trim()
-              : complaint.resolution_notes,
+          resolution_notes: nextResolutionNotes,
           updated_at: now,
         },
         sb
-      );
+      ).catch(() => []);
 
+      if (!updatedDbRows.length) {
+        updateCachedComplaintOnStaffStatus(req.params.id, {
+          status: mappedComplaintStatus,
+          staff_status: status,
+          progress_notes: nextNotes,
+          resolution_notes: nextResolutionNotes,
+          updated_at: now,
+        });
+      }
+
+      const residentId = dbComplaint?.resident_id || cached?.resident_id || null;
+      const societyId = dbComplaint?.society_id || cached?.society_id || req.user.society_id || null;
+      const complaintTitle = dbComplaint?.title || cached?.title || 'Maintenance Ticket';
+
+      if (residentId) {
+        await createNotification(
+          {
+            userId: residentId,
+            societyId,
+            title: `Complaint ${mappedComplaintStatus}`,
+            message: `${req.user.full_name} updated "${complaintTitle}" to ${mappedComplaintStatus}.`,
+            type: 'complaint',
+            referenceId: req.params.id,
+          },
+          sb
+        );
+      }
+
+      if (mappedComplaintStatus === 'Resolved') {
+        await notifyRole(
+          {
+            societyId,
+            role: 'admin',
+            title: 'Complaint Resolved by Staff',
+            message: `"${complaintTitle}" was marked Resolved by ${req.user.full_name}.`,
+            type: 'complaint',
+            referenceId: req.params.id,
+          },
+          sb
+        );
+      }
+
+      const result = await getSingleStaffComplaint(req.params.id, req.user, sb);
+      return res.json({ complaint: result.complaint });
+    }
+
+    const complaint = await selectOne('complaints', { id: req.params.id }, sb);
+    if (!complaint) return res.status(404).json({ error: 'Complaint not found' });
+
+    const updates = { updated_at: now };
+    if (status && VALID_STATUSES.includes(status)) updates.status = status;
+    if (priority && VALID_PRIORITIES.includes(priority)) updates.priority = priority;
+    if (resolution_notes !== undefined) updates.resolution_notes = String(resolution_notes).trim();
+
+    await updateRows('complaints', { id: complaint.id }, updates, sb);
+
+    if (updates.status) {
       await createNotification(
         {
           userId: complaint.resident_id,
           societyId: complaint.society_id,
-          title: `Complaint ${mappedComplaintStatus}`,
-          message: `${req.user.full_name} updated "${complaint.title}" to ${mappedComplaintStatus}.`,
+          title: `Complaint ${updates.status}`,
+          message: `Admin updated your complaint "${complaint.title}" to ${updates.status}.`,
           type: 'complaint',
           referenceId: complaint.id,
         },
         sb
       );
-
-      if (mappedComplaintStatus === 'Resolved') {
-        await notifyRole(
-          {
-            societyId: complaint.society_id,
-            role: 'admin',
-            title: 'Complaint Resolved by Staff',
-            message: `"${complaint.title}" was marked Resolved by ${req.user.full_name}.`,
-            type: 'complaint',
-            referenceId: complaint.id,
-          },
-          sb
-        );
-      }
-    } else {
-      const updates = { updated_at: now };
-      if (status && VALID_STATUSES.includes(status)) updates.status = status;
-      if (priority && VALID_PRIORITIES.includes(priority)) updates.priority = priority;
-      if (resolution_notes !== undefined) updates.resolution_notes = String(resolution_notes).trim();
-
-      await updateRows('complaints', { id: complaint.id }, updates, sb);
-
-      if (updates.status) {
-        await createNotification(
-          {
-            userId: complaint.resident_id,
-            societyId: complaint.society_id,
-            title: `Complaint ${updates.status}`,
-            message: `Admin updated your complaint "${complaint.title}" to ${updates.status}.`,
-            type: 'complaint',
-            referenceId: complaint.id,
-          },
-          sb
-        );
-      }
     }
 
     const updated = await selectOne('complaints', { id: complaint.id }, sb);
-    const [enriched] = await enrichComplaints([updated], sb);
+    const [enriched] = await enrichComplaints([updated || complaint], sb);
+    cacheAssignedComplaints([enriched]);
     res.json({ complaint: enriched });
   } catch (err) {
     res.status(500).json({ error: err.message });

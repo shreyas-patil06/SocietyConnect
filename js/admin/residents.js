@@ -100,7 +100,7 @@ async function initResidentsAndFlatsPage() {
     e.preventDefault();
     showInlineAlert('res-alert', '');
     try {
-      await apiFetch('/api/residents/users', {
+      const data = await apiFetch('/api/residents/users', {
         method: 'POST',
         body: JSON.stringify({
           full_name: document.getElementById('res-name').value.trim(),
@@ -112,7 +112,11 @@ async function initResidentsAndFlatsPage() {
         }),
       });
       e.target.reset();
-      showToast('Resident account created', 'success');
+      if (data?.pendingConfirmation) {
+        showInlineAlert('res-alert', data.message, 'info');
+      } else {
+        showToast('Resident account created', 'success');
+      }
       await loadData();
     } catch (err) {
       showInlineAlert('res-alert', err.message, 'error');
@@ -167,7 +171,7 @@ async function initStaffManagementPage() {
     e.preventDefault();
     showInlineAlert('team-alert', '');
     try {
-      await apiFetch('/api/residents/users', {
+      const data = await apiFetch('/api/residents/users', {
         method: 'POST',
         body: JSON.stringify({
           full_name: document.getElementById('team-name').value.trim(),
@@ -179,7 +183,11 @@ async function initStaffManagementPage() {
         }),
       });
       e.target.reset();
-      showToast('Staff/Guard account created', 'success');
+      if (data?.pendingConfirmation) {
+        showInlineAlert('team-alert', data.message, 'info');
+      } else {
+        showToast('Staff/Guard account created', 'success');
+      }
       await loadStaffAndGuards();
     } catch (err) {
       showInlineAlert('team-alert', err.message, 'error');

@@ -25,10 +25,18 @@ async function loadStaffDashboard() {
     tbody.innerHTML = list.length
       ? list
           .slice(0, 8)
-          .map(
-            (c) => `
+          .map((c) => {
+            const assignedInfo = c.assigned_at
+              ? `Assigned ${formatDateTime(c.assigned_at)}${c.assigned_by_name ? ` by ${escHtml(c.assigned_by_name)}` : ''}`
+              : '';
+            return `
           <tr>
-            <td><strong>${escHtml(c.title)}</strong><br><small style="color:#6B7280;">Flat ${escHtml(c.flat_label)} • ${escHtml(c.resident_name)}</small></td>
+            <td>
+              <strong>${escHtml(c.title)}</strong><br>
+              <small style="color:#6B7280;">Flat ${escHtml(c.flat_label)} • ${escHtml(c.resident_name)}</small>
+              ${c.description ? `<div style="font-size:12px;color:#4B5563;margin-top:2px;">${escHtml(c.description)}</div>` : ''}
+              ${assignedInfo ? `<div style="font-size:11.5px;color:#6B7280;margin-top:2px;">${assignedInfo}${c.progress_notes ? ` • Note: ${escHtml(c.progress_notes)}` : ''}</div>` : ''}
+            </td>
             <td>${escHtml(c.category)}</td>
             <td>${statusBadge(c.priority)}</td>
             <td>${statusBadge(c.status)}</td>
@@ -36,8 +44,8 @@ async function loadStaffDashboard() {
             <td>
               <a href="/pages/staff/complaint-details.html?id=${encodeURIComponent(c.id)}" class="btn btn-sm btn-outline">Open Ticket</a>
             </td>
-          </tr>`
-          )
+          </tr>`;
+          })
           .join('')
       : '<tr><td colspan="6" class="empty-state">No complaints assigned to you yet.</td></tr>';
   } catch (err) {

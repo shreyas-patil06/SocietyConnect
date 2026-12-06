@@ -25,12 +25,17 @@ async function initAssignedComplaintsPage() {
     const tbody = document.getElementById('staff-complaints-tbody');
     tbody.innerHTML = rows.length
       ? rows
-          .map(
-            (c) => `
+          .map((c) => {
+            const assignedInfo = c.assigned_at
+              ? `Assigned ${formatDateTime(c.assigned_at)}${c.assigned_by_name ? ` by ${escHtml(c.assigned_by_name)}` : ''}`
+              : '';
+            return `
           <tr>
             <td>
               <strong>${escHtml(c.title)}</strong>
               <div style="font-size:12px;color:#6B7280;">Flat ${escHtml(c.flat_label)} • ${escHtml(c.resident_name)}</div>
+              ${c.description ? `<div style="font-size:12px;color:#4B5563;margin-top:2px;">${escHtml(c.description)}</div>` : ''}
+              ${assignedInfo ? `<div style="font-size:11.5px;color:#6B7280;margin-top:2px;">${assignedInfo}</div>` : ''}
             </td>
             <td>${escHtml(c.category)}</td>
             <td>${statusBadge(c.priority)}</td>
@@ -52,8 +57,8 @@ async function initAssignedComplaintsPage() {
                 <a href="/pages/staff/complaint-details.html?id=${encodeURIComponent(c.id)}" class="btn btn-sm btn-outline">Details</a>
               </div>
             </td>
-          </tr>`
-          )
+          </tr>`;
+          })
           .join('')
       : '<tr><td colspan="7" class="empty-state">No complaints found for this filter.</td></tr>';
 
@@ -129,9 +134,16 @@ async function initComplaintDetailsPage() {
       document.getElementById('det-category').textContent = c.category;
       document.getElementById('det-priority').innerHTML = statusBadge(c.priority);
       document.getElementById('det-status').innerHTML = statusBadge(c.status);
-      document.getElementById('det-created').textContent = formatDateTime(c.created_at);
+      document.getElementById('det-created').textContent = c.assigned_at
+        ? `${formatDateTime(c.created_at)} (Assigned ${formatDateTime(c.assigned_at)})`
+        : formatDateTime(c.created_at);
       document.getElementById('det-notes').value = c.progress_notes || '';
       document.getElementById('det-new-status').value = c.status === 'Resolved' ? 'Resolved' : 'In Progress';
+
+      const acceptBtn = document.getElementById('det-accept-btn');
+      if (acceptBtn) {
+        acceptBtn.style.display = c.status === 'Assigned' ? '' : 'none';
+      }
 
       const photoBox = document.getElementById('det-photo-box');
       if (safeUrl(c.image_url)) {

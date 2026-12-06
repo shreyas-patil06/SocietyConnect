@@ -109,13 +109,31 @@ export function sanitizeProfile(profile) {
 
 export async function ensureProfileFromAuthUser(authUser, sbClient) {
   let profile = await selectOne('profiles', { id: authUser.id }, sbClient);
-  if (profile) return profile;
+  if (!profile) {
+    const cleanEmail = (authUser.email || '').trim().toLowerCase();
+    if (cleanEmail) {
+      profile = await selectOne('profiles', { email: cleanEmail }, sbClient).catch(() => null);
+    }
+  }
+  if (profile) {
+    if (!profile.society_id) {
+      const societies = await selectRows('societies', { limit: 1 }, sbClient).catch(() => []);
+      const defaultSocietyId = societies[0]?.id || null;
+      if (defaultSocietyId) {
+        const updated = await updateRows(
+          'profiles',
+          { id: profile.id },
+          { society_id: defaultSocietyId, updated_at: new Date().toISOString() },
+          sbClient
+        ).catch(() => []);
+        if (updated[0]) return updated[0];
+        return { ...profile, society_id: defaultSocietyId };
+      }
+    }
+    return profile;
+  }
 
   const cleanEmail = (authUser.email || '').trim().toLowerCase();
-  if (cleanEmail) {
-    const byEmail = await selectOne('profiles', { email: cleanEmail }, sbClient).catch(() => null);
-    if (byEmail) return byEmail;
-  }
 
   const meta = authUser.user_metadata || {};
   const role = ['resident', 'guard', 'staff', 'admin'].includes(meta.role) ? meta.role : 'resident';

@@ -185,7 +185,7 @@ const ROLE_LABELS = {
   resident: 'Resident',
   admin: 'Admin',
   guard: 'Security Guard',
-  staff: 'Management Staff',
+  staff: 'Maintenance Staff',
 };
 
 // Register new user (Resident, Security Guard, Maintenance Staff, or First-Run Admin)

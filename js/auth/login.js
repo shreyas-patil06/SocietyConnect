@@ -54,12 +54,15 @@ async function handleAuthCallbackOrSession() {
     }
   }
 
-  // 3. Maintain login session after page refresh
+  // 3. Maintain login session after page refresh (unless switching to a different ?role=...)
+  const requestedRole = new URLSearchParams(window.location.search).get('role')?.trim().toLowerCase();
   try {
     const me = await apiFetch('/api/auth/me');
     if (me?.user?.role) {
-      window.location.href = `/pages/${me.user.role}/dashboard.html`;
-      return;
+      if (!requestedRole || !VALID_ROLES.includes(requestedRole) || me.user.role === requestedRole) {
+        window.location.href = `/pages/${me.user.role}/dashboard.html`;
+        return;
+      }
     }
   } catch {
     // not logged in

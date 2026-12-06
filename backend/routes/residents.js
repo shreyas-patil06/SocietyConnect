@@ -1,6 +1,8 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {
+  createAnonSupabaseClient,
+  getSupabaseClient,
   hasServiceRole,
   supabaseAdmin,
 } from '../config/supabaseAdmin.js';
@@ -11,10 +13,15 @@ import {
   updateRows,
 } from '../config/db.js';
 import {
+  ensureProfileFromAuthUser,
   requireAuth,
   requireRole,
   sanitizeProfile,
 } from '../middleware/authMiddleware.js';
+import {
+  getStaffAssignedComplaints,
+  syncAdminComplaintAssignments,
+} from '../services/complaintAssignmentService.js';
 
 const router = express.Router();
 
@@ -162,17 +169,10 @@ router.get('/users', requireAuth, requireRole('admin', 'guard'), async (req, res
   }
 });
 
-// Admin creates a user via Supabase Auth Admin API
+// Admin creates a user (via Supabase Admin API if service role is configured, or Supabase signUp)
 router.post('/users', requireAuth, requireRole('admin'), async (req, res) => {
   try {
-    if (!hasServiceRole()) {
-      return res.status(400).json({
-        error:
-          'SUPABASE_SERVICE_ROLE_KEY is required on the backend to create confirmed accounts as Admin. Alternatively, users can self-register at /register.html.',
-      });
-    }
-
-    const sb = supabaseAdmin;
+    const sb = supabaseAdmin || req.supabase;
     const { full_name, email, phone, password, role, flat_id, staff_specialty } = req.body || {};
     const cleanName = String(full_name || '').trim();
     const cleanEmail = String(email || '').trim().toLowerCase();
@@ -194,7 +194,7 @@ router.post('/users', requireAuth, requireRole('admin'), async (req, res) => {
     const existing = await selectOne('profiles', { email: cleanEmail }, sb);
     if (existing) return res.status(409).json({ error: 'Email already registered' });
 
-    const societyId = req.user.society_id || (await selectRows('societies', { limit: 1 }, sb))[0]?.id;
+    const societyId = req.user.society_id || (await selectRows('societies', { limit: 1 }, sb))[0]?.id || null;
     let resolvedFlatId = null;
     if (cleanRole === 'resident') {
       if (!flat_id) return res.status(400).json({ error: 'Flat is required for resident accounts' });
@@ -207,51 +207,70 @@ router.post('/users', requireAuth, requireRole('admin'), async (req, res) => {
       cleanRole === 'resident' ? `SC-RES-${crypto.randomBytes(12).toString('hex').toUpperCase()}` : null;
     const cleanSpecialty = cleanRole === 'staff' ? String(staff_specialty || 'General Maintenance').trim() : '';
 
-    const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
+    const userMetadata = {
+      full_name: cleanName,
+      phone: String(phone || '').trim(),
+      role: cleanRole,
+      society_id: societyId,
+      flat_id: resolvedFlatId,
+      personal_qr_token: personalQrToken,
+      staff_specialty: cleanSpecialty,
+    };
+
+    if (hasServiceRole()) {
+      const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
+        email: cleanEmail,
+        password: String(password),
+        email_confirm: true,
+        user_metadata: userMetadata,
+      });
+      if (error) return res.status(400).json({ error: error.message });
+
+      const createdProfile = await ensureProfileFromAuthUser(created.user, supabaseAdmin);
+      if (resolvedFlatId) {
+        await updateRows('flats', { id: resolvedFlatId }, { occupancy_status: 'Occupied' }, supabaseAdmin);
+      }
+      return res.status(201).json({ user: sanitizeProfile(createdProfile) });
+    }
+
+    const anonSignUpClient = createAnonSupabaseClient();
+    const { data: signUpData, error: signUpErr } = await anonSignUpClient.auth.signUp({
       email: cleanEmail,
       password: String(password),
-      email_confirm: true,
-      user_metadata: {
-        full_name: cleanName,
-        phone: String(phone || '').trim(),
-        role: cleanRole,
-        society_id: societyId,
-        flat_id: resolvedFlatId,
-        personal_qr_token: personalQrToken,
-        staff_specialty: cleanSpecialty,
-      },
+      options: { data: userMetadata },
     });
-    if (error) return res.status(400).json({ error: error.message });
 
-    const now = new Date().toISOString();
-    let createdProfile = await selectOne('profiles', { id: created.user.id }, sb);
-    if (!createdProfile) {
-      createdProfile = await insertRow(
-        'profiles',
-        {
-          id: created.user.id,
-          society_id: societyId,
-          flat_id: resolvedFlatId,
-          full_name: cleanName,
-          email: cleanEmail,
-          phone: String(phone || '').trim(),
-          role: cleanRole,
-          personal_qr_token: personalQrToken,
-          staff_specialty: cleanSpecialty,
-          avatar_url: '',
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        sb
-      );
+    if (signUpErr) {
+      const msg = String(signUpErr.message || '').toLowerCase();
+      if (
+        signUpErr.status === 422 ||
+        msg.includes('already registered') ||
+        msg.includes('already exists') ||
+        msg.includes('duplicate')
+      ) {
+        return res.status(409).json({ error: 'Email already registered' });
+      }
+      return res.status(400).json({ error: signUpErr.message });
     }
 
-    if (resolvedFlatId) {
-      await updateRows('flats', { id: resolvedFlatId }, { occupancy_status: 'Occupied' }, sb);
+    if (signUpData?.user && Array.isArray(signUpData.user.identities) && signUpData.user.identities.length === 0) {
+      return res.status(409).json({ error: 'Email already registered' });
     }
 
-    res.status(201).json({ user: sanitizeProfile(createdProfile) });
+    if (signUpData?.session?.access_token && signUpData?.user) {
+      const newUserClient = getSupabaseClient(signUpData.session.access_token);
+      const createdProfile = await ensureProfileFromAuthUser(signUpData.user, newUserClient);
+      if (resolvedFlatId) {
+        await updateRows('flats', { id: resolvedFlatId }, { occupancy_status: 'Occupied' }, req.supabase).catch(() => {});
+      }
+      return res.status(201).json({ user: sanitizeProfile(createdProfile) });
+    }
+
+    return res.status(202).json({
+      pendingConfirmation: true,
+      message:
+        'Account created! A verification email was sent—the user must verify their email before signing in.',
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -411,11 +430,7 @@ router.get('/dashboard-summary', requireAuth, async (req, res) => {
     }
 
     if (role === 'staff') {
-      const assignments = await selectRows('complaint_assignments', { filters: { staff_id: req.user.id } }, sb);
-      const ids = [...new Set(assignments.map((a) => a.complaint_id))];
-      const complaints = ids.length
-        ? await selectRows('complaints', { filters: { id: ids }, orderBy: 'updated_at', ascending: false }, sb)
-        : [];
+      const complaints = await getStaffAssignedComplaints(req.user, sb);
       return res.json({
         role,
         kpis: {
@@ -430,7 +445,7 @@ router.get('/dashboard-summary', requireAuth, async (req, res) => {
     }
 
     // Admin summary
-    const [profiles, flats, logs, complaints, bills, receipts, alerts, bookings, parcels, notices] = await Promise.all([
+    const [profiles, flats, logs, rawComplaints, bills, receipts, alerts, bookings, parcels, notices] = await Promise.all([
       selectRows('profiles', { filters: societyFilter }, sb),
       selectRows('flats', { filters: societyFilter }, sb),
       selectRows('visitor_logs', { filters: societyFilter, orderBy: 'check_in_time', ascending: false }, sb),
@@ -442,6 +457,7 @@ router.get('/dashboard-summary', requireAuth, async (req, res) => {
       selectRows('parcels', { filters: societyFilter }, sb).catch(() => []),
       selectRows('notices', { filters: societyFilter }, sb).catch(() => []),
     ]);
+    const complaints = await syncAdminComplaintAssignments(rawComplaints, sb);
 
     const residents = profiles.filter((p) => p.role === 'resident' && p.is_active);
     const staff = profiles.filter((p) => p.role === 'staff' && p.is_active);
